@@ -21,8 +21,9 @@ pub fn summarize(encodings: &[String], plan: Option<EncodingPlan>) -> String {
     }
 }
 
-// These names come from the pinned Lance version's Debug descriptions. Unknown
-// layouts or constructors fall back to the full description in --verbose.
+// These names come from the pinned Lance version's Debug descriptions (both
+// 2.1/2.2 `PageLayout` and 2.3 `PlanarLayout`). Unknown layouts or constructors
+// fall back to the full description in --verbose.
 fn summarize_page(encoding: &str, plan: Option<EncodingPlan>) -> Option<String> {
     let lines = encoding.lines().map(str::trim).collect::<Vec<_>>();
     let mut layout = None;
@@ -30,9 +31,31 @@ fn summarize_page(encoding: &str, plan: Option<EncodingPlan>) -> Option<String> 
     let mut codecs = Vec::new();
     let mut general = false;
     for (index, line) in lines.iter().enumerate() {
+        // Lance 2.3 encodes all-null pages as an empty `NoValues {}` message,
+        // which prost formats as a single `NoValues,` line without `{`.
+        if line.trim_end_matches(',') == "NoValues" {
+            layout.get_or_insert("constant");
+            if !values.contains(&"constant") {
+                values.push("constant");
+            }
+            continue;
+        }
         if let Some(name) = line.strip_suffix(" {") {
             let value = match name {
-                "PageLayout" | "CompressiveEncoding" | "BufferCompression" => None,
+                "PageLayout"
+                | "PlanarLayout"
+                | "StructuralPlane"
+                | "DenseStructure"
+                | "ValuePlane"
+                | "DenseChunkLevels"
+                | "DenseZipLevels"
+                | "SparseStructuralLayer"
+                | "SparseListLayer"
+                | "SparseFixedSizeListLayer"
+                | "SparseValiditySet"
+                | "FieldEncoding"
+                | "CompressiveEncoding"
+                | "BufferCompression" => None,
                 "MiniBlockLayout" => {
                     layout = Some("miniblock");
                     None
@@ -41,13 +64,25 @@ fn summarize_page(encoding: &str, plan: Option<EncodingPlan>) -> Option<String> 
                     layout = Some("fullzip");
                     None
                 }
-                "SparseLayout" => {
+                "SparseLayout" | "SparseStructure" => {
                     layout = Some("sparse");
                     None
                 }
-                "ConstantLayout" => {
-                    layout = Some("constant");
+                "ConstantLayout" | "ConstantValue" => {
+                    layout.get_or_insert("constant");
                     Some("constant")
+                }
+                "ChunkedValues" => {
+                    layout.get_or_insert("miniblock");
+                    None
+                }
+                "ZippedValues" => {
+                    layout.get_or_insert("fullzip");
+                    None
+                }
+                "IndexedValues" => {
+                    layout.get_or_insert("sparse");
+                    Some("dictionary")
                 }
                 "General" => {
                     general = true;
@@ -65,6 +100,10 @@ fn summarize_page(encoding: &str, plan: Option<EncodingPlan>) -> Option<String> 
                 "PackedStruct" => Some("packed-struct"),
                 "VariablePackedStruct" => Some("variable-packed-struct"),
                 "ByteStreamSplit" => Some("bss"),
+                "Range" => Some("range"),
+                "Delta" => Some("delta"),
+                "AxisDelta" => Some("axis-delta"),
+                "Alp" => Some("alp"),
                 _ => return None,
             };
             if let Some(value) = value
